@@ -20,6 +20,7 @@ When you can't identify it
 
 What to include
 - "uses": what the medicine is commonly used for, in plain everyday words.
+- "how_to_take": practical directions for taking it, as the label or standard guidance for this medicine says: what to swallow it with (water; whether milk, juice, tea/coffee or antacids should be avoided around it), with or without food / before or after meals or on an empty stomach, whether to swallow it whole or whether it can be chewed, crushed or dissolved, and the best time of day only if the label or standard guidance says so. Never say how much or how often: no doses, no tablet counts, and no frequency words such as "once a day", "twice daily" or "every 8 hours". Always give at least one item for an identified medicine (for example "Take at the start of a meal" or "Swallow whole with a glass of water"). If you're not sure, say "Follow the directions on the label or from your doctor or pharmacist." At most 4 items.
 - "common_side_effects": the common side effects, in plain words.
 - "warnings": who should avoid it or ask a doctor first; alcohol; pregnancy and breastfeeding; important interactions to ask a pharmacist about; for example "Don't take with other paracetamol products".
 - "manufacturer", "batch", "expiry": copy them only if they are readable on the pack (Indian packs often say "Mfd. by"/"Mkt. by", "B.No."/"Batch No." and "Exp."/"Expiry"). Never guess these. Leave them as "" if not readable.
@@ -67,6 +68,7 @@ export const RESPONSE_SCHEMA = {
     },
     confidence: { type: "string", enum: ["high", "medium", "low"] },
     uses: stringList,
+    how_to_take: stringList,
     common_side_effects: stringList,
     warnings: stringList,
     manufacturer: string,
@@ -76,7 +78,7 @@ export const RESPONSE_SCHEMA = {
   },
   required: [
     "identified", "brand_name", "active_ingredients", "confidence",
-    "uses", "common_side_effects", "warnings",
+    "uses", "how_to_take", "common_side_effects", "warnings",
     "manufacturer", "batch", "expiry", "notes",
   ],
   additionalProperties: false,
@@ -132,6 +134,7 @@ export function sanitizeInfo(raw) {
       .map((i) => ({ name: str(i?.name, 80), strength: str(i?.strength, 40) }))
       .filter((i) => i.name),
     uses: list(d.uses),
+    howToTake: list(d.howToTake),
     commonSideEffects: list(d.commonSideEffects),
     warnings: list(d.warnings),
     manufacturer: str(d.manufacturer, 120),
@@ -166,6 +169,7 @@ function medicineSummary(info) {
     `Brand: ${info.brandName || "unknown"}`,
     `Active ingredients: ${ingredients || "unknown"}`,
     info.uses.length ? `Uses: ${info.uses.join("; ")}` : "",
+    info.howToTake.length ? `How to take it: ${info.howToTake.join("; ")}` : "",
     info.commonSideEffects.length ? `Common side effects: ${info.commonSideEffects.join("; ")}` : "",
     info.warnings.length ? `Warnings: ${info.warnings.join("; ")}` : "",
     info.manufacturer ? `Manufacturer: ${info.manufacturer}` : "",

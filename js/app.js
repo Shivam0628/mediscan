@@ -260,6 +260,7 @@ function renderResult(info, imageURL) {
     body.append(button(`Ask about ${info.brandName || "this medicine"}`, "btn btn-primary btn-ask", openChat, "chat"));
     body.append(
       section("Uses", "check", "green", info.uses),
+      section("How to take it", "droplet", "blue", info.howToTake),
       section("Common side effects", "activity", "purple", info.commonSideEffects),
       section("Important warnings", "alert", "orange", info.warnings),
     );

@@ -17,6 +17,7 @@
   --orange: #c2410c;
   --red: #dc2626;
   --purple: #7c3aed;
+  --blue: #2563eb;
   --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.06);
   --radius: 18px;
   --tabbar-h: 64px;
@@ -37,6 +38,7 @@
     --orange: #fb923c;
     --red: #f87171;
     --purple: #a78bfa;
+    --blue: #60a5fa;
     --shadow: none;
   }
 }
@@ -105,6 +107,7 @@ button { font: inherit; color: inherit; }
 .tinted-circle.orange { background: color-mix(in srgb, var(--orange) 15%, transparent); color: var(--orange); }
 .tinted-circle.purple { background: color-mix(in srgb, var(--purple) 15%, transparent); color: var(--purple); }
 .tinted-circle.green { background: color-mix(in srgb, var(--green) 15%, transparent); color: var(--green); }
+.tinted-circle.blue { background: color-mix(in srgb, var(--blue) 15%, transparent); color: var(--blue); }
 .tinted-circle.small { width: 34px; height: 34px; }
 
 /* ---------- Hero scan card ---------- */
@@ -260,6 +263,7 @@ button { font: inherit; color: inherit; }
 .bullets.orange { --dot: var(--orange); }
 .bullets.purple { --dot: var(--purple); }
 .bullets.green { --dot: var(--green); }
+.bullets.blue { --dot: var(--blue); }
 
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 0.6rem; }
 .tile { background: var(--surface-2); border-radius: 14px; padding: 0.75rem; min-width: 0; }

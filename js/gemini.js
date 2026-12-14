@@ -192,6 +192,7 @@ export function parseMedicineInfo(text) {
       .filter((i) => i.name || i.strength),
     confidence,
     uses: list(d.uses),
+    howToTake: list(d.how_to_take).filter((line) => !mentionsDoseOrFrequency(line)),
     commonSideEffects: list(d.common_side_effects),
     warnings: list(d.warnings),
     manufacturer: str(d.manufacturer),
@@ -199,6 +200,15 @@ export function parseMedicineInfo(text) {
     expiry: str(d.expiry),
     notes: str(d.notes),
   };
+}
+
+/**
+ * True if a line says how much or how often to take a medicine (for example
+ * "once a day", "every 8 hours", "2 tablets", "500 mg"). Such lines are
+ * removed from "How to take it": dosing must come from the label or a professional.
+ */
+export function mentionsDoseOrFrequency(line) {
+  return /\b(once|twice|thrice|daily|nightly|weekly|hourly)\b|\b(\d+|one|two|three|four|several|many)\s*(times|x)\b|\bevery\s+\d|\bevery\s+(other|few)\b|\b\d+(\.\d+)?\s*(mg|mcg|g|ml|tablets?|tabs?|capsules?|caps?|drops?|puffs?|units?|doses?)\b|\b(one|two|three|four|half|1|2|3|4)\s+(tablets?|capsules?|teaspoons?|spoons?|drops?|puffs?)\b|\b(a|per)\s+day\b/i.test(line);
 }
 
 function messageForStatus(status, apiMessage) {
