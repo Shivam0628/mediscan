@@ -1,6 +1,6 @@
 # MediScan (web app)
 
-Scan a medicine pack with your phone's camera to see what it is, its uses, common side effects and warnings.
+Scan a medicine pack with your phone's camera to see what it is, its uses, common side effects and warnings, then ask up to 10 follow-up questions about it in a chat ("Ask about …").
 
 **Open on iPhone:** https://shivam0628.github.io/mediscan/ → Share → **Add to Home Screen**, and start scanning. No key needed: scans go through a small proxy that holds the key.
 

@@ -1,10 +1,11 @@
 // app.js
-// The screens of the web app: Scan (home), History, Settings and Result.
+// The screens of the web app: Scan (home), History, Settings, Result and Chat.
 //
 // Everything the AI returns is added to the page as plain text (never as
 // HTML), so an odd answer can't inject anything into the page.
 
-import { identifyMedicine, AIError, hasProxy } from "./gemini.js";
+import { identifyMedicine, askAboutMedicine, AIError, hasProxy } from "./gemini.js";
+import { MAX_CHAT_QUESTIONS } from "./prompt.js";
 import { preparePhoto } from "./image.js";
 import { icon, hydrateIcons } from "./icons.js";
 import * as store from "./storage.js";
@@ -16,6 +17,7 @@ const views = {
   history: $("view-history"),
   settings: $("view-settings"),
   result: $("view-result"),
+  chat: $("view-chat"),
 };
 const TABS = ["home", "history", "settings"];
 
@@ -23,17 +25,23 @@ let currentView = "home";
 let lastTab = "home";       // where "Back" from a result returns to
 let currentRequest = null;  // lets us cancel a scan if the user goes back
 let lastInput = null;       // { text, photo } so "Try again" can resend it
+let shownInfo = null;       // the medicine on the result screen
+let shownImage = null;      // its photo, if any
+let chat = null;            // { info, image, messages, busy, request }
 
 // MARK: - Navigation
 
 function show(name, { push = true } = {}) {
   if (currentView === name) return;
-  if (currentView === "result") currentRequest?.abort();
+  if (currentView === "result" && name !== "chat") currentRequest?.abort();
+  if (currentView === "chat") chat?.request?.abort();
 
   for (const [key, section] of Object.entries(views)) section.hidden = key !== name;
   const isResult = name === "result";
-  $("tabbar").hidden = isResult;
+  const isChat = name === "chat";
+  $("tabbar").hidden = isResult || isChat;
   $("disclaimer").hidden = !isResult;
+  $("chatForm").hidden = !isChat;
 
   if (TABS.includes(name)) {
     lastTab = name;
@@ -47,25 +55,27 @@ function show(name, { push = true } = {}) {
   if (name === "home") renderHome();
   if (name === "history") renderHistory();
 
-  // Let the phone's back gesture / Android back button leave a result.
-  if (push && isResult) history.pushState({ view: "result" }, "");
+  // Let the phone's back gesture / Android back button leave a result or chat.
+  if (push && (isResult || isChat)) history.pushState({ view: name }, "");
   currentView = name;
   window.scrollTo(0, 0);
 }
 
 function goBack() {
-  if (history.state?.view === "result") history.back(); // → popstate
-  else show(lastTab, { push: false });
+  if (history.state?.view) history.back(); // → popstate
+  else show(currentView === "chat" ? "result" : lastTab, { push: false });
 }
 
-window.addEventListener("popstate", () => {
-  if (currentView === "result") show(lastTab, { push: false });
+window.addEventListener("popstate", (event) => {
+  if (currentView !== "result" && currentView !== "chat") return;
+  show(event.state?.view === "result" ? "result" : lastTab, { push: false });
 });
 
 for (const tab of document.querySelectorAll(".tab")) {
   tab.addEventListener("click", () => (tab.dataset.tab === "settings" ? openSettings() : show(tab.dataset.tab)));
 }
 $("backBtn").addEventListener("click", goBack);
+$("chatBackBtn").addEventListener("click", goBack);
 $("setupBtn").addEventListener("click", openSettings);
 $("seeAllBtn").addEventListener("click", () => show("history"));
 
@@ -223,6 +233,8 @@ function renderError(message, { canRetry }) {
 }
 
 function renderResult(info, imageURL) {
+  shownInfo = info;
+  shownImage = imageURL || null;
   const body = $("resultBody");
   body.replaceChildren();
 
@@ -247,6 +259,7 @@ function renderResult(info, imageURL) {
         icon("eye"),
         el("span", {}, "Check that this matches the name and strength printed on your pack.")));
     }
+    body.append(button(`Ask about ${info.brandName || "this medicine"}`, "btn btn-primary btn-ask", openChat, "chat"));
     body.append(
       section("Uses", "check", "green", info.uses),
       section("Common side effects", "activity", "purple", info.commonSideEffects),
@@ -294,6 +307,129 @@ function cardHead(title, iconName, color) {
   return el("div", { className: "card-head" },
     el("span", { className: `tinted-circle small ${color}` }, icon(iconName)),
     el("h3", {}, title));
+}
+
+// MARK: - Chat
+
+const SUGGESTIONS = [
+  "Can I drink alcohol with it?",
+  "Is it safe in pregnancy?",
+  "What are the serious side effects?",
+  "Can I take it with other medicines?",
+  "How should I store it?",
+];
+
+function openChat() {
+  // Keep the conversation if it's the same medicine; start fresh otherwise.
+  if (!chat || chat.info !== shownInfo) {
+    chat?.request?.abort();
+    chat = { info: shownInfo, image: shownImage, messages: [], busy: false, request: null };
+  }
+  renderChat();
+  show("chat");
+  scrollChatToEnd();
+}
+
+function questionsAsked() {
+  return chat.messages.filter((m) => m.role === "user").length;
+}
+
+function renderChat() {
+  const info = chat.info;
+  const name = info.brandName || "this medicine";
+
+  $("chatContext").replaceChildren(
+    avatar(chat.image, name),
+    el("div", {},
+      el("div", { className: "chat-context-name" }, name),
+      el("div", { className: "chat-context-sub" }, ingredientsSummary(info))),
+  );
+
+  const list = $("chatMessages");
+  list.replaceChildren(
+    el("div", { className: "bubble assistant" },
+      `Hi! Ask me anything about ${name}: side effects, alcohol, pregnancy, storage and more. ` +
+      "I can't tell you how much to take, so follow the label or ask a pharmacist for that."),
+    el("p", { className: "chat-note" }, "General information, not medical advice. In an emergency, call 112."),
+  );
+  for (const m of chat.messages) {
+    list.append(el("div", { className: `bubble ${m.role}` }, m.text));
+  }
+  if (chat.busy) {
+    list.append(el("div", { className: "bubble assistant typing", ariaLabel: "MediScan is typing" },
+      el("span"), el("span"), el("span")));
+  }
+  if (chat.error) list.append(el("div", { className: "bubble error" }, chat.error));
+
+  const left = MAX_CHAT_QUESTIONS - questionsAsked();
+  if (left <= 0) {
+    list.append(el("p", { className: "chat-limit" }, "That's the limit for this medicine. For more help, ask a pharmacist."));
+  } else if (left <= 3 && chat.messages.length) {
+    list.append(el("p", { className: "chat-limit" }, `${left} question${left === 1 ? "" : "s"} left`));
+  }
+
+  // Suggested questions until the first one is asked
+  $("chatSuggestions").replaceChildren(...(chat.messages.length ? [] : SUGGESTIONS.map((q) => {
+    const chip = el("button", { className: "suggestion", type: "button" }, q);
+    chip.addEventListener("click", () => sendQuestion(q));
+    return chip;
+  })));
+
+  const disabled = chat.busy || left <= 0;
+  $("chatInput").disabled = left <= 0;
+  $("chatInput").placeholder = left <= 0 ? "Question limit reached" : `Ask about ${name}…`;
+  $("chatSendBtn").disabled = disabled;
+}
+
+async function sendQuestion(question) {
+  const text = question.trim();
+  if (!text || chat.busy || questionsAsked() >= MAX_CHAT_QUESTIONS) return;
+
+  const current = chat; // in case the user switches medicine meanwhile
+  current.messages.push({ role: "user", text });
+  current.busy = true;
+  current.error = null;
+  current.request = new AbortController();
+  renderChat();
+  scrollChatToEnd();
+
+  try {
+    const answer = await askAboutMedicine({
+      info: current.info,
+      messages: current.messages,
+      apiKey: store.getApiKey(),
+      model: store.getModel(),
+      signal: current.request.signal,
+    });
+    current.messages.push({ role: "assistant", text: answer });
+  } catch (err) {
+    if (current.request.signal.aborted) {
+      current.messages.pop(); // the user left before the answer arrived
+    } else {
+      // Take the question back so it can be sent again.
+      current.messages.pop();
+      current.error = err instanceof AIError ? err.message : "Something went wrong. Please try again.";
+      if (chat === current) $("chatInput").value = text;
+    }
+  } finally {
+    current.busy = false;
+    current.request = null;
+  }
+  if (chat === current && currentView === "chat") {
+    renderChat();
+    scrollChatToEnd();
+  }
+}
+
+$("chatForm").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = $("chatInput").value;
+  $("chatInput").value = "";
+  sendQuestion(text);
+});
+
+function scrollChatToEnd() {
+  requestAnimationFrame(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" }));
 }
 
 // MARK: - Settings

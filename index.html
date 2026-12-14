@@ -164,7 +164,26 @@
       </nav>
       <div id="resultBody" aria-live="polite"></div>
     </section>
+
+    <!-- ============ CHAT ============ -->
+    <section id="view-chat" class="view" hidden>
+      <nav class="navbar">
+        <button id="chatBackBtn" class="nav-back" type="button"><span data-icon="back"></span>Back</button>
+        <span class="nav-title">Ask MediScan</span>
+        <span></span>
+      </nav>
+      <div id="chatContext" class="chat-context"></div>
+      <div id="chatMessages" class="chat-messages" aria-live="polite"></div>
+      <div id="chatSuggestions" class="suggestions"></div>
+    </section>
   </div>
+
+  <!-- Chat input bar -->
+  <form id="chatForm" class="composer" autocomplete="off" hidden>
+    <label for="chatInput" class="visually-hidden">Your question</label>
+    <input id="chatInput" type="text" maxlength="500" placeholder="Ask a question…" enterkeyhint="send">
+    <button id="chatSendBtn" class="send-btn" type="submit" aria-label="Send"><span data-icon="send"></span></button>
+  </form>
 
   <!-- Bottom tab bar -->
   <nav id="tabbar" class="tabbar" aria-label="Main">

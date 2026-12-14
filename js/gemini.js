@@ -1,17 +1,19 @@
 // gemini.js
-// Sends a scan to Gemini and reads the answer.
+// Sends scans and chat questions to Gemini and reads the answers.
 //
 // Two ways to reach Gemini:
-// 1. Through the MediScan proxy (PROXY_URL in config.js). The proxy holds
-//    the key, so nobody has to enter one. This is the default.
-// 2. Directly, with a key the user pasted in Settings (if there's no proxy,
-//    or the user prefers their own key).
+// 1. Through the MediScan proxy (PROXY_BASE in config.js). The proxy holds
+//    the key and the prompts, so nobody has to enter a key. This is the default.
+// 2. Directly, with a key the user pasted in Settings.
 //
 // Free tier: Google may use what you send to improve its products, and human
 // reviewers may read it. Only scan your own medicine packs.
 
-import { SYSTEM_PROMPT, userMessage, RESPONSE_SCHEMA } from "./prompt.js";
-import { PROXY_URL } from "./config.js";
+import {
+  SYSTEM_PROMPT, userMessage, RESPONSE_SCHEMA,
+  chatSystemPrompt, chatInput, sanitizeInfo, sanitizeMessages,
+} from "./prompt.js";
+import { PROXY_BASE } from "./config.js";
 
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
 const TIMEOUT_MS = 180_000; // the free tier can queue requests for a minute or more
@@ -19,59 +21,39 @@ const TIMEOUT_MS = 180_000; // the free tier can queue requests for a minute or 
 /** An error with a message that's safe to show to the user. */
 export class AIError extends Error {}
 
-/** True if the app can scan without the user entering a key. */
-export const hasProxy = Boolean(PROXY_URL);
+/** True if the app can work without the user entering a key. */
+export const hasProxy = Boolean(PROXY_BASE);
+
+// MARK: - Scanning
 
 /**
- * Sends the photo and/or typed text to Gemini and returns the medicine info.
+ * Sends the photo and/or typed text and returns the medicine info.
  * @param {{text?: string, imageBase64?: string, apiKey?: string, model: string, signal?: AbortSignal}} options
  */
 export async function identifyMedicine({ text = "", imageBase64 = null, apiKey = "", model, signal }) {
-  if (!apiKey && !hasProxy) {
-    throw new AIError("No Gemini API key yet. Tap Settings and paste your key from aistudio.google.com.");
-  }
   if (!text.trim() && !imageBase64) {
     throw new AIError("Nothing to send. Take a photo of the pack or type the medicine name.");
   }
 
-  // Use the user's own key if they set one; otherwise the proxy.
-  const request = apiKey ? directRequest({ text, imageBase64, apiKey, model }) : proxyRequest({ text, imageBase64, model });
-
-  // Stop waiting after TIMEOUT_MS, or when the user leaves the screen.
-  const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(), TIMEOUT_MS);
-  if (signal) signal.addEventListener("abort", () => timeout.abort());
-
-  let response;
-  try {
-    response = await fetch(request.url, { ...request.init, signal: timeout.signal });
-  } catch (err) {
-    if (signal?.aborted) throw err; // the user left; caller ignores this
-    if (timeout.signal.aborted) throw new AIError("Gemini took too long to answer. Please try again.");
-    if (!navigator.onLine) throw new AIError("You seem to be offline. Check your internet connection and try again.");
-    throw new AIError("Couldn't reach Gemini. Check your connection and try again.");
-  } finally {
-    clearTimeout(timer);
+  let request;
+  if (apiKey) {
+    // Google recommends the text before a single image.
+    const input = [{ type: "text", text: userMessage(text, Boolean(imageBase64)) }];
+    if (imageBase64) input.push({ type: "image", data: imageBase64, mime_type: "image/jpeg" });
+    request = direct(apiKey, {
+      model,
+      system_instruction: SYSTEM_PROMPT,
+      input,
+      // Structured output: the answer must match our JSON schema.
+      response_format: { type: "text", mime_type: "application/json", schema: RESPONSE_SCHEMA },
+      generation_config: { max_output_tokens: 8192, thinking_level: "low" },
+      store: false, // don't keep it on Google's servers
+    });
+  } else {
+    request = viaProxy("/identify", { text, imageBase64, model });
   }
 
-  const raw = await response.text();
-  let json = null;
-  try { json = JSON.parse(raw); } catch { /* handled below */ }
-
-  if (!response.ok) {
-    throw new AIError(messageForStatus(response.status, json?.error?.message));
-  }
-  if (!json) throw new AIError("Gemini's answer couldn't be read. Please try again.");
-
-  // The answer is in the "model_output" steps; "thought" steps are skipped.
-  const answer = (json.steps || [])
-    .filter((step) => step.type === "model_output")
-    .flatMap((step) => step.content || [])
-    .filter((part) => part.type === "text")
-    .map((part) => part.text || "")
-    .join("");
-
-  const finished = (json.status || "completed").toLowerCase() === "completed";
+  const { text: answer, finished } = outputText(await send(request, signal));
   if (!answer) {
     throw new AIError(finished
       ? "Gemini didn't return an answer. Try again, or use a clearer photo of the pack."
@@ -86,47 +68,108 @@ export async function identifyMedicine({ text = "", imageBase64 = null, apiKey =
   }
 }
 
-/** Via the proxy: it adds the key and the prompt on the server. */
-function proxyRequest({ text, imageBase64, model }) {
+// MARK: - Chat
+
+/**
+ * Asks a follow-up question about a scanned medicine.
+ * @param {{info: object, messages: {role: "user"|"assistant", text: string}[], apiKey?: string, model: string, signal?: AbortSignal}} options
+ * @returns {Promise<string>} the answer, as plain text
+ */
+export async function askAboutMedicine({ info, messages, apiKey = "", model, signal }) {
+  const medicine = sanitizeInfo(info);
+  const checked = sanitizeMessages(messages);
+  if (checked.error) throw new AIError(checked.error);
+
+  const request = apiKey
+    ? direct(apiKey, {
+        model,
+        system_instruction: chatSystemPrompt(medicine),
+        input: chatInput(checked.messages),
+        generation_config: { max_output_tokens: 2048, thinking_level: "low" },
+        store: false,
+      })
+    : viaProxy("/chat", { info: medicine, messages: checked.messages, model });
+
+  const { text } = outputText(await send(request, signal));
+  if (!text.trim()) throw new AIError("No answer came back. Please try asking again.");
+  return plainText(text);
+}
+
+// MARK: - Sending
+
+function viaProxy(path, body) {
+  if (!hasProxy) {
+    throw new AIError("No Gemini API key yet. Tap Settings and paste your key from aistudio.google.com.");
+  }
   return {
-    url: PROXY_URL,
-    init: {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, imageBase64, model }),
-    },
+    url: PROXY_BASE + path,
+    init: { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
   };
 }
 
-/** Directly to Gemini with the user's own key. */
-function directRequest({ text, imageBase64, apiKey, model }) {
-  // Google recommends the text before a single image.
-  const input = [{ type: "text", text: userMessage(text, Boolean(imageBase64)) }];
-  if (imageBase64) input.push({ type: "image", data: imageBase64, mime_type: "image/jpeg" });
-
+function direct(apiKey, body) {
   return {
     url: GEMINI_URL,
     init: {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-        // (No "Api-Revision" header: browsers aren't allowed to send it to
-        // Google, and Google always uses the current version anyway.)
-      },
-      body: JSON.stringify({
-        model,
-        system_instruction: SYSTEM_PROMPT,
-        input,
-        // Structured output: the answer must match our JSON schema.
-        response_format: { type: "text", mime_type: "application/json", schema: RESPONSE_SCHEMA },
-        generation_config: { max_output_tokens: 8192, thinking_level: "low" },
-        // Don't keep this interaction on Google's servers after answering.
-        store: false,
-      }),
+      // (No "Api-Revision" header: browsers aren't allowed to send it to
+      // Google, and Google always uses the current version anyway.)
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify(body),
     },
   };
 }
+
+/** Sends the request with a timeout and returns the parsed JSON reply. */
+async function send({ url, init }, signal) {
+  // Stop waiting after TIMEOUT_MS, or when the user leaves the screen.
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), TIMEOUT_MS);
+  if (signal) signal.addEventListener("abort", () => timeout.abort());
+
+  let response;
+  try {
+    response = await fetch(url, { ...init, signal: timeout.signal });
+  } catch (err) {
+    if (signal?.aborted) throw err; // the user left; caller ignores this
+    if (timeout.signal.aborted) throw new AIError("Gemini took too long to answer. Please try again.");
+    if (!navigator.onLine) throw new AIError("You seem to be offline. Check your internet connection and try again.");
+    throw new AIError("Couldn't reach Gemini. Check your connection and try again.");
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const raw = await response.text();
+  let json = null;
+  try { json = JSON.parse(raw); } catch { /* handled below */ }
+
+  if (!response.ok) throw new AIError(messageForStatus(response.status, json?.error?.message));
+  if (!json) throw new AIError("Gemini's answer couldn't be read. Please try again.");
+  return json;
+}
+
+/** The answer text from an Interactions reply ("thought" steps are skipped). */
+function outputText(json) {
+  const text = (json.steps || [])
+    .filter((step) => step.type === "model_output")
+    .flatMap((step) => step.content || [])
+    .filter((part) => part.type === "text")
+    .map((part) => part.text || "")
+    .join("");
+  const finished = (json.status || "completed").toLowerCase() === "completed";
+  return { text, finished };
+}
+
+/** Removes markdown the model sometimes adds anyway (**bold**, # headings, - bullets). */
+function plainText(text) {
+  return text
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/^#{1,6}\s*/gm, "")
+    .replace(/^\s*[-*]\s+/gm, "• ")
+    .trim();
+}
+
+// MARK: - Parsing the scan result
 
 /** Turns the AI's JSON text into a tidy object, filling in anything missing. */
 export function parseMedicineInfo(text) {
@@ -161,7 +204,7 @@ export function parseMedicineInfo(text) {
 function messageForStatus(status, apiMessage) {
   switch (true) {
     case status === 401 || status === 403:
-      return "The API key was rejected. Check it in Settings.";
+      return apiMessage && /MediScan/.test(apiMessage) ? apiMessage : "The API key was rejected. Check it in Settings.";
     case status === 429:
       return "Too many requests, or the free-tier limit was reached. Wait a minute and try again.";
     case status === 503:
@@ -169,7 +212,7 @@ function messageForStatus(status, apiMessage) {
     case status >= 500:
       return `Gemini is busy or unavailable right now (error ${status}). Please try again shortly.`;
     default:
-      // e.g. 400 "API key not valid" or 404 "model not found"
-      return apiMessage ? `Request failed (${status}): ${apiMessage}` : `Request failed with error ${status}.`;
+      // e.g. 400 "API key not valid", 404 "model not found", or a proxy message
+      return apiMessage ? apiMessage : `Request failed with error ${status}.`;
   }
 }
