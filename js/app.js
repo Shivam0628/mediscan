@@ -1,10 +1,13 @@
 // app.js
-// The screens of the web app: Scan (home), History, Settings, Result and Chat.
+// The screens of the web app: Scan (home), History, Result and Chat.
+//
+// All scans and questions go through the MediScan proxy, which holds the
+// Gemini key. There's no way to enter a key in the app.
 //
 // Everything the AI returns is added to the page as plain text (never as
 // HTML), so an odd answer can't inject anything into the page.
 
-import { identifyMedicine, askAboutMedicine, AIError, hasProxy } from "./gemini.js";
+import { identifyMedicine, askAboutMedicine, AIError } from "./gemini.js";
 import { MAX_CHAT_QUESTIONS } from "./prompt.js";
 import { preparePhoto } from "./image.js";
 import { icon, hydrateIcons } from "./icons.js";
@@ -15,11 +18,10 @@ const $ = (id) => document.getElementById(id);
 const views = {
   home: $("view-home"),
   history: $("view-history"),
-  settings: $("view-settings"),
   result: $("view-result"),
   chat: $("view-chat"),
 };
-const TABS = ["home", "history", "settings"];
+const TABS = ["home", "history"];
 
 let currentView = "home";
 let lastTab = "home";       // where "Back" from a result returns to
@@ -72,11 +74,10 @@ window.addEventListener("popstate", (event) => {
 });
 
 for (const tab of document.querySelectorAll(".tab")) {
-  tab.addEventListener("click", () => (tab.dataset.tab === "settings" ? openSettings() : show(tab.dataset.tab)));
+  tab.addEventListener("click", () => show(tab.dataset.tab));
 }
 $("backBtn").addEventListener("click", goBack);
 $("chatBackBtn").addEventListener("click", goBack);
-$("setupBtn").addEventListener("click", openSettings);
 $("seeAllBtn").addEventListener("click", () => show("history"));
 
 // MARK: - Starting a scan
@@ -125,8 +126,7 @@ async function runAnalysis() {
     const info = await identifyMedicine({
       text,
       imageBase64: photo?.base64,
-      apiKey: store.getApiKey(),
-      model: store.getModel(),
+      model: store.DEFAULT_MODEL,
       signal: request.signal,
     });
     if (request.signal.aborted) return;
@@ -150,8 +150,6 @@ function rescan() {
 // MARK: - Scan (home) and History
 
 function renderHome() {
-  // No setup needed when the proxy holds the key.
-  $("setupCard").hidden = hasProxy || Boolean(store.getApiKey());
   const items = store.loadHistory();
   $("recentList").replaceChildren(...items.slice(0, 3).map((r) => historyItem(r, { deletable: false })));
   $("recentEmpty").hidden = items.length > 0;
@@ -162,6 +160,7 @@ function renderHistory() {
   const items = store.loadHistory();
   $("historyList").replaceChildren(...items.map((r) => historyItem(r, { deletable: true })));
   $("historyEmpty").hidden = items.length > 0;
+  $("clearHistoryBtn").hidden = items.length === 0;
 }
 
 function historyItem(record, { deletable }) {
@@ -218,8 +217,7 @@ function renderLoading(previewURL, text = "") {
 function renderError(message, { canRetry }) {
   const offline = /offline/i.test(message);
   const buttons = el("div", { className: "button-stack" });
-  if (!store.getApiKey() && !hasProxy) buttons.append(button("Open Settings", "btn btn-primary", openSettings, "sliders"));
-  else if (canRetry) buttons.append(button("Try again", "btn btn-primary", runAnalysis, "refresh"));
+  if (canRetry) buttons.append(button("Try again", "btn btn-primary", runAnalysis, "refresh"));
   buttons.append(button("Rescan", "btn btn-secondary", rescan, "camera"));
 
   $("resultBody").replaceChildren(
@@ -397,8 +395,7 @@ async function sendQuestion(question) {
     const answer = await askAboutMedicine({
       info: current.info,
       messages: current.messages,
-      apiKey: store.getApiKey(),
-      model: store.getModel(),
+      model: store.DEFAULT_MODEL,
       signal: current.request.signal,
     });
     current.messages.push({ role: "assistant", text: answer });
@@ -432,39 +429,13 @@ function scrollChatToEnd() {
   requestAnimationFrame(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" }));
 }
 
-// MARK: - Settings
-
-function openSettings() {
-  // With the proxy, a personal key is optional.
-  $("keyGroupTitle").textContent = hasProxy ? "Your own Gemini key (optional)" : "Gemini";
-  $("keyHelp").hidden = !hasProxy;
-  $("apiKeyInput").value = store.getApiKey();
-  $("apiKeyInput").type = "password";
-  $("toggleKeyBtn").textContent = "Show";
-  $("modelInput").value = store.getModel();
-  $("settingsSaved").hidden = true;
-  if (currentView === "result") history.replaceState(null, "");
-  show("settings");
-}
-
-$("toggleKeyBtn").addEventListener("click", () => {
-  const input = $("apiKeyInput");
-  const hidden = input.type === "password";
-  input.type = hidden ? "text" : "password";
-  $("toggleKeyBtn").textContent = hidden ? "Hide" : "Show";
-});
-
-$("settingsForm").addEventListener("submit", (event) => {
-  event.preventDefault();
-  store.setApiKey($("apiKeyInput").value);
-  store.setModel($("modelInput").value);
-  $("modelInput").value = store.getModel();
-  $("apiKeyInput").blur();
-  $("settingsSaved").hidden = false;
-});
+// MARK: - Clear history
 
 $("clearHistoryBtn").addEventListener("click", () => {
-  if (confirm("Delete all saved scans from this phone?")) store.clearHistory();
+  if (confirm("Delete all saved scans from this phone?")) {
+    store.clearHistory();
+    renderHistory();
+  }
 });
 
 // MARK: - Small helpers
@@ -525,6 +496,7 @@ function relativeTime(iso) {
 // MARK: - Start
 
 hydrateIcons();
+store.forgetOldSettings(); // older versions let people save their own key
 renderHome();
 
 // Offline support + "Add to Home Screen". Only works over https.

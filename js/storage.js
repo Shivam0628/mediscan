@@ -33,6 +33,12 @@ export function setModel(value) {
   else localStorage.removeItem(KEYS.model);
 }
 
+/** Deletes a personal key and model saved by older versions of the app. */
+export function forgetOldSettings() {
+  localStorage.removeItem(KEYS.apiKey);
+  localStorage.removeItem(KEYS.model);
+}
+
 // MARK: History
 
 /** All saved scans, newest first. */

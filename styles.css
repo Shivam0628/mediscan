@@ -175,6 +175,9 @@ button { font: inherit; color: inherit; }
 .av-5 { background: linear-gradient(135deg, #15803d, #4ade80); }
 .av-unknown { background: var(--surface-2); color: var(--muted); }
 
+.danger-link { color: var(--red); }
+.privacy-note { margin: 1.5rem 0.5rem 0; font-size: 0.8rem; line-height: 1.5; color: var(--muted); }
+.privacy-note strong { color: var(--text); }
 .empty { text-align: center; padding: 2rem 1rem; color: var(--muted); }
 .empty-icon { width: 64px; height: 64px; border-radius: 20px; margin: 0 auto 0.9rem; background: var(--brand-soft); color: var(--brand); font-size: 1.8rem; }
 .empty-title { color: var(--text); font-weight: 650; margin-bottom: 0.25rem; }
@@ -365,7 +368,7 @@ button { font: inherit; color: inherit; }
 .tabbar {
   position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); z-index: 20;
   width: min(100%, 480px);
-  display: grid; grid-template-columns: repeat(3, 1fr);
+  display: grid; grid-template-columns: repeat(2, 1fr);
   padding: 0.35rem 0.5rem calc(0.35rem + env(safe-area-inset-bottom));
   background: color-mix(in srgb, var(--surface) 82%, transparent);
   -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);

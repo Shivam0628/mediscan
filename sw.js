@@ -4,7 +4,7 @@
 // publish show up the next time the app is opened online.
 // Requests to Gemini are never cached.
 
-const CACHE = "mediscan-v4";
+const CACHE = "mediscan-v5";
 const APP_FILES = [
   "./",
   "./index.html",

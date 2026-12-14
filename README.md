@@ -6,6 +6,6 @@ Scan a medicine pack with your phone's camera to see what it is, its uses, commo
 
 > For information only. Not medical advice. Always read the label and consult a doctor or pharmacist.
 
-- The Gemini key lives only in the proxy (a Cloudflare Worker secret). It is never part of this repository. You can optionally use your own key in Settings.
+- The Gemini key lives only in the proxy (a Cloudflare Worker secret). It is never part of this repository.
 - Photos are sent to Google Gemini. On the free tier, Google may use them to improve its products, so only scan your own packs.
 - Personal prototype: the proxy only accepts requests from this site, but that check can be faked, so Google's free-tier quota is the real limit.

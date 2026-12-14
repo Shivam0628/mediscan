@@ -99,7 +99,7 @@ export async function askAboutMedicine({ info, messages, apiKey = "", model, sig
 
 function viaProxy(path, body) {
   if (!hasProxy) {
-    throw new AIError("No Gemini API key yet. Tap Settings and paste your key from aistudio.google.com.");
+    throw new AIError("MediScan isn't connected to its server. Please try again later.");
   }
   return {
     url: PROXY_BASE + path,
