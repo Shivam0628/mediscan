@@ -1,50 +1,73 @@
 // app.js
-// The screens of the web app: Home, Result and Settings.
+// The screens of the web app: Scan (home), History, Settings and Result.
 //
 // Everything the AI returns is added to the page as plain text (never as
 // HTML), so an odd answer can't inject anything into the page.
 
 import { identifyMedicine, AIError } from "./gemini.js";
 import { preparePhoto } from "./image.js";
+import { icon, hydrateIcons } from "./icons.js";
 import * as store from "./storage.js";
 
 const $ = (id) => document.getElementById(id);
 
-const views = { home: $("view-home"), result: $("view-result"), settings: $("view-settings") };
-const titles = { home: "MediScan", result: "Result", settings: "Settings" };
+const views = {
+  home: $("view-home"),
+  history: $("view-history"),
+  settings: $("view-settings"),
+  result: $("view-result"),
+};
+const TABS = ["home", "history", "settings"];
 
 let currentView = "home";
-let currentRequest = null; // lets us cancel a scan if the user goes back
-let lastInput = null;      // { text, photo } so "Try again" can resend it
+let lastTab = "home";       // where "Back" from a result returns to
+let currentRequest = null;  // lets us cancel a scan if the user goes back
+let lastInput = null;       // { text, photo } so "Try again" can resend it
 
 // MARK: - Navigation
 
 function show(name, { push = true } = {}) {
   if (currentView === name) return;
-  if (name === "home") {
-    currentRequest?.abort();
-    renderHome();
-  }
+  if (currentView === "result") currentRequest?.abort();
+
   for (const [key, section] of Object.entries(views)) section.hidden = key !== name;
-  $("title").textContent = titles[name];
-  $("backBtn").hidden = name === "home";
-  $("settingsBtn").hidden = name !== "home";
-  $("disclaimer").hidden = name !== "result";
-  // Let the phone's back gesture / Android back button return home.
-  if (push && name !== "home") history.pushState({ view: name }, "");
+  const isResult = name === "result";
+  $("tabbar").hidden = isResult;
+  $("disclaimer").hidden = !isResult;
+
+  if (TABS.includes(name)) {
+    lastTab = name;
+    for (const tab of document.querySelectorAll(".tab")) {
+      const active = tab.dataset.tab === name;
+      tab.classList.toggle("active", active);
+      if (active) tab.setAttribute("aria-current", "page");
+      else tab.removeAttribute("aria-current");
+    }
+  }
+  if (name === "home") renderHome();
+  if (name === "history") renderHistory();
+
+  // Let the phone's back gesture / Android back button leave a result.
+  if (push && isResult) history.pushState({ view: "result" }, "");
   currentView = name;
   window.scrollTo(0, 0);
 }
 
-function goHome() {
-  if (history.state?.view) history.back(); // triggers popstate → home
-  else show("home", { push: false });
+function goBack() {
+  if (history.state?.view === "result") history.back(); // → popstate
+  else show(lastTab, { push: false });
 }
 
-window.addEventListener("popstate", () => show("home", { push: false }));
-$("backBtn").addEventListener("click", goHome);
-$("settingsBtn").addEventListener("click", openSettings);
-$("bannerSettingsBtn").addEventListener("click", openSettings);
+window.addEventListener("popstate", () => {
+  if (currentView === "result") show(lastTab, { push: false });
+});
+
+for (const tab of document.querySelectorAll(".tab")) {
+  tab.addEventListener("click", () => (tab.dataset.tab === "settings" ? openSettings() : show(tab.dataset.tab)));
+}
+$("backBtn").addEventListener("click", goBack);
+$("setupBtn").addEventListener("click", openSettings);
+$("seeAllBtn").addEventListener("click", () => show("history"));
 
 // MARK: - Starting a scan
 
@@ -86,7 +109,7 @@ async function runAnalysis() {
   currentRequest?.abort();
   const request = new AbortController();
   currentRequest = request;
-  renderLoading(photo?.preview);
+  renderLoading(photo?.preview, text);
 
   try {
     const info = await identifyMedicine({
@@ -108,124 +131,168 @@ async function runAnalysis() {
   }
 }
 
-/** "Not right? Rescan": back home and straight into the camera. */
+/** "Not right? Rescan": back, then straight into the camera. */
 function rescan() {
-  goHome();
+  goBack();
   $("cameraInput").click(); // allowed because it happens inside a tap
 }
 
-// MARK: - Home
+// MARK: - Scan (home) and History
 
 function renderHome() {
-  $("keyBanner").hidden = Boolean(store.getApiKey());
-
+  $("setupCard").hidden = Boolean(store.getApiKey());
   const items = store.loadHistory();
-  const list = $("historyList");
-  list.replaceChildren();
+  $("recentList").replaceChildren(...items.slice(0, 3).map((r) => historyItem(r, { deletable: false })));
+  $("recentEmpty").hidden = items.length > 0;
+  $("seeAllBtn").hidden = items.length <= 3;
+}
+
+function renderHistory() {
+  const items = store.loadHistory();
+  $("historyList").replaceChildren(...items.map((r) => historyItem(r, { deletable: true })));
   $("historyEmpty").hidden = items.length > 0;
+}
 
-  for (const record of items) {
-    const info = record.info || {};
-    const open = el("button", { className: "row", type: "button" },
-      thumbnail(record.thumbnail),
-      el("div", { className: "row-main" },
-        el("div", { className: "row-title" }, info.identified && info.brandName ? info.brandName : "Not identified"),
-        el("div", { className: "row-sub" }, info.identified ? ingredientsSummary(info) : info.notes || ""),
-        el("div", { className: "row-meta" },
-          info.identified ? badge(info.confidence) : null,
-          el("span", {}, relativeTime(record.date)),
-        ),
+function historyItem(record, { deletable }) {
+  const info = record.info || {};
+  const name = info.identified && info.brandName ? info.brandName : "Not identified";
+
+  const open = el("button", { className: "row", type: "button" },
+    avatar(record.thumbnail, info.identified ? name : ""),
+    el("div", { className: "row-main" },
+      el("div", { className: "row-title" }, name),
+      el("div", { className: "row-sub" }, info.identified ? ingredientsSummary(info) : info.notes || ""),
+      el("div", { className: "row-meta" },
+        info.identified ? badge(info.confidence) : null,
+        el("span", {}, relativeTime(record.date)),
       ),
-    );
-    open.addEventListener("click", () => {
-      show("result");
-      renderResult(info, record.thumbnail);
-    });
+    ),
+    deletable ? null : icon("chevron", "icon row-chevron"),
+  );
+  open.addEventListener("click", () => {
+    show("result");
+    renderResult(info, record.thumbnail);
+  });
 
-    const remove = el("button", { className: "delete-btn", type: "button", ariaLabel: `Delete ${info.brandName || "scan"}` }, "×");
+  const item = el("li", { className: "card-item" }, open);
+  if (deletable) {
+    const remove = el("button", { className: "delete-btn", type: "button", ariaLabel: `Delete ${name}` }, icon("trash"));
     remove.addEventListener("click", () => {
       store.deleteScan(record.id);
-      renderHome();
+      renderHistory();
     });
-
-    list.append(el("li", { className: "row-item" }, open, remove));
+    item.append(remove);
   }
+  return item;
 }
 
 // MARK: - Result screen
 
-function renderLoading(previewURL) {
+function renderLoading(previewURL, text = "") {
+  const frame = el("div", { className: `scan-frame${previewURL ? " has-photo" : ""}` },
+    previewURL ? el("img", { src: previewURL, alt: "" }) : icon("pill"),
+    el("span", { className: "corner tl" }), el("span", { className: "corner tr" }),
+    el("span", { className: "corner bl" }), el("span", { className: "corner br" }),
+    el("div", { className: "scan-line" }),
+  );
   $("resultBody").replaceChildren(
     el("div", { className: "loading" },
-      previewURL ? el("img", { src: previewURL, alt: "" }) : null,
-      el("div", { className: "spinner", role: "progressbar", ariaLabel: "Loading" }),
-      el("h2", {}, "Reading the pack…"),
-      el("p", {}, "Gemini is identifying the medicine. This can take up to a minute."),
+      frame,
+      el("h2", { className: "dots" }, previewURL ? "Reading the pack" : text ? "Looking it up" : "Preparing photo"),
+      el("p", {}, "Gemini is identifying the medicine. This usually takes a few seconds."),
     ),
   );
 }
 
 function renderError(message, { canRetry }) {
-  const box = el("div", { className: "error" },
-    el("h2", {}, "Couldn't get a result"),
-    el("p", {}, message),
-  );
+  const offline = /offline/i.test(message);
   const buttons = el("div", { className: "button-stack" });
-  if (canRetry) buttons.append(button("Try again", "btn primary", runAnalysis));
-  if (!store.getApiKey()) buttons.append(button("Open Settings", "btn primary", openSettings));
-  buttons.append(button("Rescan", "btn", rescan));
-  box.append(buttons);
-  $("resultBody").replaceChildren(box);
+  if (!store.getApiKey()) buttons.append(button("Open Settings", "btn btn-primary", openSettings, "sliders"));
+  else if (canRetry) buttons.append(button("Try again", "btn btn-primary", runAnalysis, "refresh"));
+  buttons.append(button("Rescan", "btn btn-secondary", rescan, "camera"));
+
+  $("resultBody").replaceChildren(
+    el("div", { className: "error-state" },
+      el("div", { className: "tinted-circle orange" }, icon(offline ? "wifi" : "alert")),
+      el("h2", {}, "Couldn't get a result"),
+      el("p", {}, message),
+      buttons,
+    ),
+  );
 }
 
 function renderResult(info, imageURL) {
   const body = $("resultBody");
   body.replaceChildren();
 
-  // "Detected: Dolo 650 – Paracetamol 650 mg" + confidence
-  const head = el("div", { className: "card" },
-    el("div", { className: "result-head" },
-      imageURL ? el("img", { src: imageURL, alt: "" }) : null,
-      info.identified
-        ? el("div", {},
-            el("p", { className: "detected-label" }, "Detected:"),
-            el("h2", { className: "detected" }, detectedLine(info)),
-            badge(info.confidence),
-          )
-        : el("div", {}, el("h2", { className: "detected" }, "Couldn't identify this medicine")),
-    ),
-  );
-  if (info.identified && info.confidence !== "high") {
-    head.append(el("p", { className: "check-note" },
-      "Check that this matches the name and strength printed on your pack."));
-  }
-  body.append(head);
-
+  // Hero: "Detected: Dolo 650" + ingredient chips + confidence
   if (info.identified) {
+    const ingredients = (info.activeIngredients || [])
+      .map((i) => [i.name, i.strength].filter(Boolean).join(" "))
+      .filter(Boolean);
+    body.append(el("div", { className: "result-hero" },
+      el("div", { className: "result-hero-top" },
+        el("div", { className: "result-hero-text" },
+          el("p", { className: "eyebrow" }, "Detected"),
+          el("h2", {}, info.brandName || "Unknown brand"),
+        ),
+        imageURL ? el("img", { className: "result-photo", src: imageURL, alt: "" }) : null,
+      ),
+      ingredients.length ? el("div", { className: "chips" }, ...ingredients.map((t) => el("span", { className: "chip" }, t))) : null,
+      badge(info.confidence, "on-hero"),
+    ));
+    if (info.confidence !== "high") {
+      body.append(el("div", { className: "callout" },
+        icon("eye"),
+        el("span", {}, "Check that this matches the name and strength printed on your pack.")));
+    }
     body.append(
-      listCard("Uses", info.uses),
-      listCard("Common side effects", info.commonSideEffects),
-      listCard("Important warnings", info.warnings, "warn"),
+      section("Uses", "check", "green", info.uses),
+      section("Common side effects", "activity", "purple", info.commonSideEffects),
+      section("Important warnings", "alert", "orange", info.warnings),
     );
+  } else {
+    body.append(el("div", { className: "result-hero unknown" },
+      el("div", { className: "result-hero-top" },
+        el("div", { className: "result-hero-text" },
+          el("p", { className: "eyebrow" }, "No match"),
+          el("h2", {}, "Couldn't identify this medicine"),
+        ),
+        imageURL ? el("img", { className: "result-photo", src: imageURL, alt: "" }) : null,
+      ),
+    ));
   }
 
-  const details = [["Manufacturer", info.manufacturer], ["Batch", info.batch], ["Expiry", info.expiry]]
+  // Pack details as tiles
+  const details = [["Manufacturer", info.manufacturer, "factory"], ["Batch", info.batch, "hash"], ["Expiry", info.expiry, "calendar"]]
     .filter(([, value]) => value);
   if (details.length) {
     body.append(el("div", { className: "card" },
-      el("h3", { className: "card-title" }, "From the pack"),
-      el("dl", { className: "details" },
-        ...details.flatMap(([label, value]) => [el("dt", {}, label), el("dd", {}, value)])),
+      cardHead("From the pack", "box", ""),
+      el("div", { className: "tiles" }, ...details.map(([label, value, iconName]) =>
+        el("div", { className: "tile" }, icon(iconName), el("div", { className: "tile-label" }, label), el("div", { className: "tile-value" }, value)))),
     ));
   }
 
   if (info.notes) {
-    body.append(el("div", { className: "card" },
-      el("h3", { className: "card-title" }, "Notes"),
-      el("p", {}, info.notes)));
+    body.append(el("div", { className: "card" }, cardHead("Notes", "info", ""), el("p", {}, info.notes)));
   }
 
-  body.append(button("Not right? Rescan", "btn", rescan));
+  body.append(button("Not right? Rescan", "btn btn-secondary", rescan, "refresh"));
+}
+
+function section(title, iconName, color, items) {
+  if (!items?.length) return document.createTextNode("");
+  return el("div", { className: "card" },
+    cardHead(title, iconName, color),
+    el("ul", { className: `bullets ${color}` }, ...items.map((item) => el("li", {}, item))),
+  );
+}
+
+function cardHead(title, iconName, color) {
+  return el("div", { className: "card-head" },
+    el("span", { className: `tinted-circle small ${color}` }, icon(iconName)),
+    el("h3", {}, title));
 }
 
 // MARK: - Settings
@@ -236,6 +303,7 @@ function openSettings() {
   $("toggleKeyBtn").textContent = "Show";
   $("modelInput").value = store.getModel();
   $("settingsSaved").hidden = true;
+  if (currentView === "result") history.replaceState(null, "");
   show("settings");
 }
 
@@ -251,14 +319,12 @@ $("settingsForm").addEventListener("submit", (event) => {
   store.setApiKey($("apiKeyInput").value);
   store.setModel($("modelInput").value);
   $("modelInput").value = store.getModel();
+  $("apiKeyInput").blur();
   $("settingsSaved").hidden = false;
 });
 
 $("clearHistoryBtn").addEventListener("click", () => {
-  if (confirm("Delete all saved scans from this phone?")) {
-    store.clearHistory();
-    $("settingsSaved").hidden = true;
-  }
+  if (confirm("Delete all saved scans from this phone?")) store.clearHistory();
 });
 
 // MARK: - Small helpers
@@ -278,27 +344,25 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-function button(label, className, onClick) {
-  const b = el("button", { className, type: "button" }, label);
+function button(label, className, onClick, iconName) {
+  const b = el("button", { className, type: "button" }, iconName ? icon(iconName) : null, label);
   b.addEventListener("click", onClick);
   return b;
 }
 
-function listCard(title, items, extraClass = "") {
-  if (!items?.length) return document.createTextNode("");
-  return el("div", { className: "card" },
-    el("h3", { className: `card-title ${extraClass}` }, title),
-    el("ul", {}, ...items.map((item) => el("li", {}, item))));
-}
-
-function badge(confidence) {
+function badge(confidence, extraClass = "") {
   const level = ["high", "medium", "low"].includes(confidence) ? confidence : "low";
   const label = { high: "High confidence", medium: "Medium confidence", low: "Low confidence" }[level];
-  return el("span", { className: `badge ${level}` }, label);
+  return el("span", { className: `badge ${level} ${extraClass}` }, label);
 }
 
-function thumbnail(url) {
-  return url ? el("img", { className: "thumb", src: url, alt: "" }) : el("div", { className: "thumb" });
+/** The photo thumbnail, or a coloured square with the first letter. */
+function avatar(url, name) {
+  if (url) return el("img", { className: "avatar", src: url, alt: "" });
+  if (!name) return el("div", { className: "avatar av-unknown" }, "?");
+  let hash = 0;
+  for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return el("div", { className: `avatar av-${hash % 6}` }, name.trim().charAt(0).toUpperCase());
 }
 
 function ingredientsSummary(info) {
@@ -306,12 +370,6 @@ function ingredientsSummary(info) {
     .map((i) => [i.name, i.strength].filter(Boolean).join(" "))
     .filter(Boolean)
     .join(" + ");
-}
-
-function detectedLine(info) {
-  const name = info.brandName || "Unknown brand";
-  const ingredients = ingredientsSummary(info);
-  return ingredients ? `${name} – ${ingredients}` : name;
 }
 
 function relativeTime(iso) {
@@ -326,9 +384,10 @@ function relativeTime(iso) {
 
 // MARK: - Start
 
+hydrateIcons();
 renderHome();
 
-// Offline support + "Add to Home Screen". Not available when opened as a file.
+// Offline support + "Add to Home Screen". Only works over https.
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
