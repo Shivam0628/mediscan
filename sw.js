@@ -1,10 +1,11 @@
 // sw.js — service worker
 // Keeps a copy of the app's own files so it opens instantly and even
-// without a connection. It always tries the network first, so updates you
-// publish show up the next time the app is opened online.
+// without a connection. It always asks the server first (skipping the
+// browser's 10-minute cache), so updates you publish show up the next time
+// the app is opened online.
 // Requests to Gemini are never cached.
 
-const CACHE = "mediscan-v6";
+const CACHE = "mediscan-v7";
 const APP_FILES = [
   "./",
   "./index.html",
@@ -41,7 +42,9 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
 
   event.respondWith(
-    fetch(request)
+    // "no-cache" = always check with the server for a newer version
+    // (cheap when nothing changed), instead of reusing a copy up to 10 min old.
+    fetch(request, { cache: "no-cache" })
       .then((response) => {
         const copy = response.clone();
         caches.open(CACHE).then((cache) => cache.put(request, copy));
