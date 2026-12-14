@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <!-- Security: this page may only talk to Gemini, and only run its own scripts. -->
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; connect-src 'self' https://generativelanguage.googleapis.com; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+        content="default-src 'self'; connect-src 'self' https://mediscan-proxy.shivam0628.workers.dev https://generativelanguage.googleapis.com; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
   <title>MediScan</title>
   <meta name="description" content="Scan a medicine pack to see what it is, its uses, side effects and warnings.">
@@ -109,7 +109,7 @@
       </header>
 
       <form id="settingsForm" autocomplete="off">
-        <h3 class="group-title">Gemini</h3>
+        <h3 id="keyGroupTitle" class="group-title">Gemini</h3>
         <div class="group">
           <div class="group-row column">
             <label for="apiKeyInput">API key</label>
@@ -128,6 +128,9 @@
             </datalist>
           </div>
         </div>
+        <p id="keyHelp" class="group-foot" hidden>
+          Not needed: MediScan works without it. Add your own key only if the shared one hits its daily limit.
+        </p>
         <p class="group-foot">
           Get a free key at <a href="https://aistudio.google.com" target="_blank" rel="noopener noreferrer">aistudio.google.com</a>
           → Get API key. It's stored only on this phone. Keep the model as gemini-3.5-flash-lite unless you get errors.

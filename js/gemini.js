@@ -1,49 +1,41 @@
 // gemini.js
-// Talks to Google's Gemini API (the "Interactions" endpoint).
+// Sends a scan to Gemini and reads the answer.
 //
-// ⚠️ PERSONAL TESTING ONLY: the API key is typed in Settings and saved in this
-// phone's browser. Before other people use the app, call Gemini (or Claude)
-// through a small backend proxy that holds the key instead. See web/README.md.
+// Two ways to reach Gemini:
+// 1. Through the MediScan proxy (PROXY_URL in config.js). The proxy holds
+//    the key, so nobody has to enter one. This is the default.
+// 2. Directly, with a key the user pasted in Settings (if there's no proxy,
+//    or the user prefers their own key).
 //
 // Free tier: Google may use what you send to improve its products, and human
 // reviewers may read it. Only scan your own medicine packs.
 
 import { SYSTEM_PROMPT, userMessage, RESPONSE_SCHEMA } from "./prompt.js";
+import { PROXY_URL } from "./config.js";
 
-const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions";
+const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
 const TIMEOUT_MS = 180_000; // the free tier can queue requests for a minute or more
 
 /** An error with a message that's safe to show to the user. */
 export class AIError extends Error {}
 
+/** True if the app can scan without the user entering a key. */
+export const hasProxy = Boolean(PROXY_URL);
+
 /**
  * Sends the photo and/or typed text to Gemini and returns the medicine info.
- * @param {{text?: string, imageBase64?: string, apiKey: string, model: string, signal?: AbortSignal}} options
+ * @param {{text?: string, imageBase64?: string, apiKey?: string, model: string, signal?: AbortSignal}} options
  */
-export async function identifyMedicine({ text = "", imageBase64 = null, apiKey, model, signal }) {
-  if (!apiKey) {
+export async function identifyMedicine({ text = "", imageBase64 = null, apiKey = "", model, signal }) {
+  if (!apiKey && !hasProxy) {
     throw new AIError("No Gemini API key yet. Tap Settings and paste your key from aistudio.google.com.");
   }
   if (!text.trim() && !imageBase64) {
     throw new AIError("Nothing to send. Take a photo of the pack or type the medicine name.");
   }
 
-  // Google recommends the text before a single image.
-  const input = [{ type: "text", text: userMessage(text, Boolean(imageBase64)) }];
-  if (imageBase64) {
-    input.push({ type: "image", data: imageBase64, mime_type: "image/jpeg" });
-  }
-
-  const body = {
-    model,
-    system_instruction: SYSTEM_PROMPT,
-    input,
-    // Structured output: the answer must match our JSON schema.
-    response_format: { type: "text", mime_type: "application/json", schema: RESPONSE_SCHEMA },
-    generation_config: { max_output_tokens: 8192, thinking_level: "low" },
-    // Don't keep this interaction on Google's servers after answering.
-    store: false,
-  };
+  // Use the user's own key if they set one; otherwise the proxy.
+  const request = apiKey ? directRequest({ text, imageBase64, apiKey, model }) : proxyRequest({ text, imageBase64, model });
 
   // Stop waiting after TIMEOUT_MS, or when the user leaves the screen.
   const timeout = new AbortController();
@@ -52,17 +44,7 @@ export async function identifyMedicine({ text = "", imageBase64 = null, apiKey, 
 
   let response;
   try {
-    response = await fetch(ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-        // (No "Api-Revision" header: browsers aren't allowed to send it to
-        // Google, and Google always uses the current version anyway.)
-      },
-      body: JSON.stringify(body),
-      signal: timeout.signal,
-    });
+    response = await fetch(request.url, { ...request.init, signal: timeout.signal });
   } catch (err) {
     if (signal?.aborted) throw err; // the user left; caller ignores this
     if (timeout.signal.aborted) throw new AIError("Gemini took too long to answer. Please try again.");
@@ -102,6 +84,48 @@ export async function identifyMedicine({ text = "", imageBase64 = null, apiKey, 
       ? "Gemini's answer couldn't be read. Please try again."
       : "The answer was cut off. Please try again.");
   }
+}
+
+/** Via the proxy: it adds the key and the prompt on the server. */
+function proxyRequest({ text, imageBase64, model }) {
+  return {
+    url: PROXY_URL,
+    init: {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, imageBase64, model }),
+    },
+  };
+}
+
+/** Directly to Gemini with the user's own key. */
+function directRequest({ text, imageBase64, apiKey, model }) {
+  // Google recommends the text before a single image.
+  const input = [{ type: "text", text: userMessage(text, Boolean(imageBase64)) }];
+  if (imageBase64) input.push({ type: "image", data: imageBase64, mime_type: "image/jpeg" });
+
+  return {
+    url: GEMINI_URL,
+    init: {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+        // (No "Api-Revision" header: browsers aren't allowed to send it to
+        // Google, and Google always uses the current version anyway.)
+      },
+      body: JSON.stringify({
+        model,
+        system_instruction: SYSTEM_PROMPT,
+        input,
+        // Structured output: the answer must match our JSON schema.
+        response_format: { type: "text", mime_type: "application/json", schema: RESPONSE_SCHEMA },
+        generation_config: { max_output_tokens: 8192, thinking_level: "low" },
+        // Don't keep this interaction on Google's servers after answering.
+        store: false,
+      }),
+    },
+  };
 }
 
 /** Turns the AI's JSON text into a tidy object, filling in anything missing. */

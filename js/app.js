@@ -4,7 +4,7 @@
 // Everything the AI returns is added to the page as plain text (never as
 // HTML), so an odd answer can't inject anything into the page.
 
-import { identifyMedicine, AIError } from "./gemini.js";
+import { identifyMedicine, AIError, hasProxy } from "./gemini.js";
 import { preparePhoto } from "./image.js";
 import { icon, hydrateIcons } from "./icons.js";
 import * as store from "./storage.js";
@@ -140,7 +140,8 @@ function rescan() {
 // MARK: - Scan (home) and History
 
 function renderHome() {
-  $("setupCard").hidden = Boolean(store.getApiKey());
+  // No setup needed when the proxy holds the key.
+  $("setupCard").hidden = hasProxy || Boolean(store.getApiKey());
   const items = store.loadHistory();
   $("recentList").replaceChildren(...items.slice(0, 3).map((r) => historyItem(r, { deletable: false })));
   $("recentEmpty").hidden = items.length > 0;
@@ -207,7 +208,7 @@ function renderLoading(previewURL, text = "") {
 function renderError(message, { canRetry }) {
   const offline = /offline/i.test(message);
   const buttons = el("div", { className: "button-stack" });
-  if (!store.getApiKey()) buttons.append(button("Open Settings", "btn btn-primary", openSettings, "sliders"));
+  if (!store.getApiKey() && !hasProxy) buttons.append(button("Open Settings", "btn btn-primary", openSettings, "sliders"));
   else if (canRetry) buttons.append(button("Try again", "btn btn-primary", runAnalysis, "refresh"));
   buttons.append(button("Rescan", "btn btn-secondary", rescan, "camera"));
 
@@ -298,6 +299,9 @@ function cardHead(title, iconName, color) {
 // MARK: - Settings
 
 function openSettings() {
+  // With the proxy, a personal key is optional.
+  $("keyGroupTitle").textContent = hasProxy ? "Your own Gemini key (optional)" : "Gemini";
+  $("keyHelp").hidden = !hasProxy;
   $("apiKeyInput").value = store.getApiKey();
   $("apiKeyInput").type = "password";
   $("toggleKeyBtn").textContent = "Show";
